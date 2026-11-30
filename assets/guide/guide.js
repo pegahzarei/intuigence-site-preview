@@ -416,7 +416,7 @@
     var unlocked = !!key;
     codeField.hidden = unlocked;
     var at = +store.get(POS_STORE);
-    btn.textContent = unlocked ? (at > 1 ? "Continue reading · p. " + at : "Open the guide") : "Open the guide";
+    btn.textContent = unlocked ? (at > 1 ? "Continue reading at p. " + at : "Open the guide") : "Open the guide";
   }
 
   if (form) {
