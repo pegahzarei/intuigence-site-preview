@@ -4,7 +4,7 @@
   "kdf": {
     "name": "PBKDF2-SHA256",
     "iterations": 600000,
-    "salt": "vVi4iHz3laQxgtqQQ6+lQQ=="
+    "salt": "25ezeZO8ZwZ5xO+uaYf+Ug=="
   },
-  "check": "+4Lo+cIT7cQ5+NWilz1pdiCVWNSuu+akIoQ8e3biHnoKUnmZnLh0RL6nPLMfZZc="
+  "check": "Jp3K/9WKxxQmhWJbrx1iEEiGQza/6ua6OE7WhMOdxtd3B99Pr/Atm3xWD6hujBs="
 }

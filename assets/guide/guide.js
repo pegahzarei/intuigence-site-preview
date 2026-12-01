@@ -1,8 +1,9 @@
 /* ============================================================
    The Ultimate Guide: code-locked e-book reader
-   Pages are AES-256-GCM encrypted (tools/guide/build.mjs). The access code
-   derives the key in the browser (PBKDF2-SHA256), so nothing is readable
-   without it. Pages render to <canvas>; there is no download or print path.
+   Pages are AES-256-GCM encrypted (tools/guide/build.mjs). The reader sends
+   email + access code to /api/guide-access, which logs the visit and returns
+   the key only for a valid code. Pages render to <canvas>; there is no
+   download or print path.
    ============================================================ */
 (function () {
   "use strict";
@@ -24,7 +25,8 @@
     { n: "10", t: "Data security in industrial AI", p: 82 },
     { n: "11", t: "Industrial data readiness for reliable AI deployment", p: 87 }
   ];
-  var KEY_STORE = "iai-guide-key", POS_STORE = "iai-guide-page";
+  var KEY_STORE = "iai-guide-key", POS_STORE = "iai-guide-page", EMAIL_STORE = "iai-guide-email";
+  var API = "/api/guide-access";
   var RATIO = 1.5; // page height / width
 
   var subtle = window.crypto && window.crypto.subtle;
@@ -59,13 +61,31 @@
       return k;
     });
   }
-  function deriveKey(code, m) {
-    return subtle.importKey("raw", new TextEncoder().encode(normalize(code)), "PBKDF2", false, ["deriveKey"])
-      .then(function (base) {
-        return subtle.deriveKey(
-          { name: "PBKDF2", hash: "SHA-256", salt: b64d(m.kdf.salt), iterations: m.kdf.iterations },
-          base, { name: "AES-GCM", length: 256 }, true, ["decrypt"]);
-      });
+  // The server checks email + code, logs the visit, and only then returns the key.
+  function requestKey(email, code, m) {
+    return fetch(API, {
+      method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store",
+      body: JSON.stringify({ event: "unlock", email: email, code: code })
+    }).then(function (r) {
+      if (r.status === 401) throw new Error("code");
+      if (r.status === 400) throw new Error("email");
+      if (!r.ok) throw new Error("server");
+      return r.json();
+    }).then(function (j) {
+      return subtle.importKey("raw", b64d(j.key), "AES-GCM", true, ["decrypt"]);
+    }).then(function (k) {
+      return verify(k, m).catch(function () { throw new Error("server"); });
+    });
+  }
+  function logOpen(p) {
+    var email = store.get(EMAIL_STORE);
+    if (!email) return;
+    try {
+      fetch(API, {
+        method: "POST", headers: { "Content-Type": "application/json" }, keepalive: true,
+        body: JSON.stringify({ event: "open", email: email, page: p || 1 })
+      }).catch(function () {});
+    } catch (e) {}
   }
   function rememberKey(k, m) {
     return subtle.exportKey("raw", k).then(function (raw) {
@@ -74,6 +94,7 @@
   }
   function restoreKey(m) {
     var s = store.get(KEY_STORE);
+    if (!store.get(EMAIL_STORE)) return Promise.reject(new Error("no email")); // pre-email readers sign in again
     if (!s || s.split(".")[0] !== m.kdf.salt) return Promise.reject(new Error("none"));
     return subtle.importKey("raw", b64d(s.split(".")[1]), "AES-GCM", false, ["decrypt"])
       .then(function (k) { return verify(k, m); });
@@ -406,15 +427,21 @@
   /* ---------------------------------------------------------- access gate */
   var form = document.querySelector("form[data-guide]");
   var input = form && form.querySelector("input[name=code]");
+  var emailIn = form && form.querySelector("input[name=email]");
   var msg = form && form.querySelector(".msg");
   var btn = form && form.querySelector('button[type="submit"]');
-  var codeField = form && form.querySelector(".field");
+  var fields = form ? Array.prototype.slice.call(form.querySelectorAll(".field")) : [];
+  var EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
   function say(text, cls) { if (msg) { msg.className = "msg" + (cls ? " " + cls : ""); msg.textContent = text || ""; } }
+  function shake(field) {
+    form.classList.remove("shake"); void form.offsetWidth; form.classList.add("shake");
+    field.select();
+  }
   function updateGate() {
     if (!form) return;
     var unlocked = !!key;
-    codeField.hidden = unlocked;
+    fields.forEach(function (f) { f.hidden = unlocked; });
     var at = +store.get(POS_STORE);
     btn.textContent = unlocked ? (at > 1 ? "Continue reading at p. " + at : "Open the guide") : "Open the guide";
   }
@@ -423,19 +450,21 @@
     if (!subtle) { say("Your browser can't open the guide. Try a recent Chrome, Edge, Safari or Firefox.", "err"); btn.disabled = true; }
     form.addEventListener("submit", function (e) {
       e.preventDefault();
-      if (key) { openReader(pendingPage); pendingPage = null; return; }
+      if (key) { logOpen(pendingPage); openReader(pendingPage); pendingPage = null; return; }
+      var email = emailIn.value.trim().toLowerCase();
       var code = input.value.trim();
+      if (!EMAIL_RE.test(email)) { say("Enter the email address your invitation was sent to.", "err"); emailIn.focus(); return; }
       if (!normalize(code)) { say("Enter the access code from your invitation.", "err"); input.focus(); return; }
       btn.disabled = true; say("Checking your code…");
       getMeta().then(function (m) {
-        return deriveKey(code, m).then(function (k) { return verify(k, m); }).then(function (k) {
-          key = k; rememberKey(k, m); track("guide_unlock");
+        return requestKey(email, code, m).then(function (k) {
+          key = k; store.set(EMAIL_STORE, email); rememberKey(k, m); track("guide_unlock");
           say(""); input.value = ""; updateGate();
           openReader(pendingPage); pendingPage = null;
-        }, function () {
-          say("That code didn't work. Check it and try again.", "err");
-          form.classList.remove("shake"); void form.offsetWidth; form.classList.add("shake");
-          input.select();
+        }, function (err) {
+          if (err.message === "code") { say("That code didn't work. Check it and try again.", "err"); shake(input); return; }
+          if (err.message === "email") { say("Enter the email address your invitation was sent to.", "err"); shake(emailIn); return; }
+          throw err;
         });
       }).catch(function () {
         say("We couldn't load the guide. Refresh the page or write to info@intuigence.ai.", "err");
@@ -446,10 +475,11 @@
   document.querySelectorAll("[data-guide-page]").forEach(function (row) {
     var openAt = function () {
       var p = +row.getAttribute("data-guide-page");
-      if (key) { openReader(p); return; }
+      if (key) { logOpen(p); openReader(p); return; }
       pendingPage = p;
-      say("Enter your access code to open this chapter.");
-      if (input) { input.scrollIntoView({ block: "center", behavior: "smooth" }); input.focus({ preventScroll: true }); }
+      say("Enter your email and access code to open this chapter.");
+      var first = emailIn && !emailIn.value ? emailIn : input;
+      if (first) { first.scrollIntoView({ block: "center", behavior: "smooth" }); first.focus({ preventScroll: true }); }
     };
     row.addEventListener("click", openAt);
     row.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openAt(); } });
@@ -460,7 +490,7 @@
     getMeta().then(restoreKey).then(function (k) {
       key = k; updateGate();
       var m = /#p=(\d+)/.exec(location.hash);
-      if (m) openReader(+m[1]);
+      if (m) { logOpen(+m[1]); openReader(+m[1]); }
     }).catch(function () { store.del(KEY_STORE); updateGate(); });
   }
 })();

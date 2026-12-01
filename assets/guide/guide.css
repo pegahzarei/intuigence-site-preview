@@ -11,6 +11,9 @@
   font-family: var(--disp); font-size: 20px; letter-spacing: 0.08em; text-transform: uppercase; padding: 16px 18px;
 }
 .guide-form .field input::placeholder { color: var(--ink-3); opacity: .45; letter-spacing: 0.08em; }
+.guide-form .field input[type=email] { font-family: inherit; font-size: 17px; letter-spacing: 0; text-transform: none; }
+.guide-form .field input[type=email]::placeholder { letter-spacing: 0; }
+.guide-note { font-size: 13px; color: var(--ink-3); margin-top: 6px; max-width: 46ch; }
 .guide-actions { display: flex; align-items: center; gap: 22px; flex-wrap: wrap; }
 .guide-actions .btn[disabled] { opacity: .55; cursor: progress; }
 .guide-form.shake .field input { animation: g-shake .36s; border-color: #b42318; }
